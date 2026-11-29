@@ -343,7 +343,7 @@ measured: 2026-11-29(Ollama 0.40.17)
 subjects: Ternary-Bonsai-2.5-27B-Q2_0.gguf(Hugging Face から手動取り込み), flint:latest
 verdict: 不採用(思考 medium・temp 1.0 で 6/6 だが 808秒、flint は 210秒)。容量 7.7GB は利点だが速度で負ける
 status: current
-installed: bonsai-2.5:27b-q2_0 = true(判断待ち)
+installed: bonsai-2.5:27b-q2_0 = false(2026-11-29 削除、GGUFも削除。Modelfileは ~/GitHub/local-llm/imports/bonsai-2.5-27b/ に残す)
 -->
 
 PrismML製、Apache 2.0。Bonsai 2 27B の後継で、ベースは Qwen3.8-27B(線形注意75%のハイブリッド)、
