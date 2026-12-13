@@ -363,9 +363,9 @@ qwen3.8:27bは25分、qwen3.6:27bは45分かかるので、**5〜9倍速い**。
 kind: record, directive
 measured: 2026-12-13(Ollama 0.40.17 → 0.40.22)
 subjects: flint:latest, flint-1.1:latest, medgemma2:26b, molmo3:8b
-verdict: flint は 0.40.22 で 6/6・174秒(既定のまま)。flint-1.1 は不採用(5〜6/6 だが 5〜6倍遅い)。molmo3 は不採用・削除(2/6)。medgemma2 は直答で 5〜6/6・約55秒、速度優先の候補として保留
+verdict: flint は 0.40.22 で 6/6・174秒(既定のまま)。flint-1.1 は不採用(5〜6/6 だが 5〜6倍遅い)。molmo3 は不採用・削除(2/6)。medgemma2 は直答で 5〜6/6・約55秒だが安定せず、削除
 status: current
-installed: flint-1.1 = false(2026-12-13 削除), medgemma2:26b = true(判断待ち), molmo3 = false(削除)
+installed: flint-1.1 = false(2026-12-13 削除), medgemma2:26b = false(2026-12-13 削除), molmo3 = false(削除)
 -->
 
 watcherが12/3〜12/7に自動で測った数字は使えません。1タスク約900〜1,400秒・0.1〜14 tok/s と
