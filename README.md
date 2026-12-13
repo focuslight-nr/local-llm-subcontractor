@@ -59,6 +59,28 @@ git clone https://github.com/focuslight-nr/local-llm-subcontractor.git && cd loc
 echo "Write a Python one-liner that reverses a string." | ./bin/llm -m qwen
 ```
 
+
+### LANサーバーを先に使う(任意)
+
+ローカルより速いマシンがLAN上にあるなら、`bin/llm` はそちらを先に使えます。
+OpenAI互換のAPI(`/v1/models` と `/v1/chat/completions`、`Authorization: Bearer` のキー)を
+話すサーバー(llama-server、vLLMなど)が対象です。
+
+```bash
+mkdir -p -m 700 ~/.config/llm-subcontractor
+printf 'LLM_LAN_URL=http://<LANのホスト>:8080\n' > ~/.config/llm-subcontractor/lan.env
+chmod 600 ~/.config/llm-subcontractor/lan.env
+./bin/llm --set-lan-key        # キーを非表示で入力して保存し、疎通を確認
+```
+
+- `-m` を省くと、まずLANに3秒以内の事前確認(`/v1/models`、キーの確認を兼ねる)をして送ります。
+  到達できない・キーが違う・混雑・HTTPエラー・時間切れ(`LLM_LAN_TIMEOUT`、既定600秒)・
+  空回答のどれかなら、**同じ仕様をローカルの flint に回し**、理由をstderrに1行出します。
+- `-m lan` はLANのみ(失敗したら終了コード2/3/4)、`--local` か `-m <モデル名>` はローカルのみ。
+- 思考は `chat_template_kwargs.enable_thinking` で渡します(既定オン、`LLM_LAN_THINK=0` か `--no-think` で切る)。
+- 設定は環境変数(`LLM_LAN_URL` / `LLM_LAN_KEY` / `LLM_LAN_MODEL` / `LLM_LAN_TIMEOUT` / `LLM_LAN_THINK`)が
+  ファイルより優先です。キーはリポジトリに置かないでください。
+
 ## どちらのモデルを選ぶか
 
 <!-- meta

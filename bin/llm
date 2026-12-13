@@ -21,7 +21,20 @@ fiddly specs that direct answering gets wrong (it raises the token budget and
 temperature to match). Models that cannot answer without it (flint, bonsai-2) get
 it switched on automatically; --no-think forces it off for diagnosis.
 
-All models are served by Ollama (LLM_OLLAMA_URL, default http://localhost:11434;
+LAN first: when -m is omitted and a LAN server is configured, the prompt goes to
+it first (an OpenAI-compatible server, e.g. llama-server or vLLM, with an API key).
+If it cannot be used - unreachable, wrong key, busy, an error, a timeout or an
+empty answer - the same prompt goes to local flint instead, with one line on
+stderr saying why. -m lan uses the LAN server only (no fallback); --local or any
+other -m skips it. Settings come from the environment or, for anything unset,
+from ~/.config/llm-subcontractor/lan.env (KEY=VALUE lines, mode 600):
+  LLM_LAN_URL      e.g. http://192.168.1.10:8080
+  LLM_LAN_KEY      the API key; store it with:  llm --set-lan-key
+  LLM_LAN_MODEL    model id (default: the first one /v1/models lists)
+  LLM_LAN_TIMEOUT  seconds before giving up on the LAN answer (default 600)
+  LLM_LAN_THINK    1/0: reasoning on the LAN model (default 1; --no-think wins)
+
+Local models are served by Ollama (LLM_OLLAMA_URL, default http://localhost:11434;
 LLM_QWEN_URL is still honoured). Aliases (override the model with env vars):
   flint   LLM_FLINT_MODEL  (default flint:latest) - used when -m is omitted
   qwen    LLM_QWEN_MODEL   (default qwen3.6:27b)
@@ -59,6 +72,107 @@ DEFAULT_SYSTEM = ("You are a precise coding assistant. Follow output format "
 # instruction that would otherwise fight the thinking phase.
 THINKING_SYSTEM = ("You are a precise coding assistant. Follow output format "
                    "instructions exactly.")
+
+
+LAN_CONFIG = os.path.expanduser(os.environ.get(
+    "LLM_LAN_CONFIG", "~/.config/llm-subcontractor/lan.env"))
+
+
+def read_lan_config():
+    """Environment first, then the config file for anything unset."""
+    conf = {}
+    try:
+        with open(LAN_CONFIG) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    conf[k.strip()] = v.strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+    for k in ("LLM_LAN_URL", "LLM_LAN_KEY", "LLM_LAN_MODEL", "LLM_LAN_TIMEOUT",
+              "LLM_LAN_THINK"):
+        if os.environ.get(k):
+            conf[k] = os.environ[k]
+    return conf
+
+
+def set_lan_key():
+    """Prompt for the key without echo and store it in the config file (mode 600)."""
+    import getpass
+    key = getpass.getpass("LAN API key (input hidden): ").strip()
+    if not key:
+        fail(1, "no key entered; nothing changed")
+    lines = []
+    try:
+        with open(LAN_CONFIG) as f:
+            lines = [l for l in f.read().splitlines()
+                     if not l.strip().startswith("LLM_LAN_KEY=")]
+    except FileNotFoundError:
+        pass
+    lines.append("LLM_LAN_KEY=" + key)
+    os.makedirs(os.path.dirname(LAN_CONFIG), mode=0o700, exist_ok=True)
+    fd = os.open(LAN_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(LAN_CONFIG, 0o600)
+    print("saved to {} (mode 600)".format(LAN_CONFIG))
+    conf = read_lan_config()
+    if not conf.get("LLM_LAN_URL"):
+        print("LLM_LAN_URL is not set yet; add it to that file")
+        return
+    try:
+        print("LAN server OK, model: {}".format(lan_model(conf)))
+    except Exception as e:
+        fail(1, "key saved, but the LAN check failed: {}".format(lan_error(e)))
+
+
+def lan_get(conf, path, timeout):
+    req = urllib.request.Request(conf["LLM_LAN_URL"].rstrip("/") + path, headers={
+        "Authorization": "Bearer " + conf["LLM_LAN_KEY"]})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def lan_model(conf):
+    """Preflight: proves the server is up and the key works, within 3 seconds."""
+    models = lan_get(conf, "/v1/models", 3).get("data") or []
+    if conf.get("LLM_LAN_MODEL"):
+        return conf["LLM_LAN_MODEL"]
+    if not models:
+        raise RuntimeError("the server lists no models")
+    return models[0]["id"]
+
+
+def lan_error(e):
+    if isinstance(e, urllib.error.HTTPError):
+        detail = http_error_detail(e)
+        if isinstance(detail, dict):
+            detail = detail.get("message") or detail
+        if e.code in (401, 403):
+            return "HTTP {} ({}): check the key with  llm --set-lan-key".format(e.code, detail)
+        return "HTTP {} ({})".format(e.code, detail)
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return "timed out"
+    return str(getattr(e, "reason", e))
+
+
+def request_lan(conf, model, system, prompt, temperature, max_tokens, timeout, think):
+    payload = {"model": model, "stream": False, "temperature": temperature,
+               "max_tokens": max_tokens,
+               "messages": [{"role": "system", "content": system},
+                            {"role": "user", "content": prompt}],
+               # llama-server and vLLM both pass this to Qwen's chat template.
+               "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    req = urllib.request.Request(
+        conf["LLM_LAN_URL"].rstrip("/") + "/v1/chat/completions",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + conf["LLM_LAN_KEY"]})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        resp = json.load(r)
+    choice = resp["choices"][0]
+    return choice["message"].get("content") or "", choice.get("finish_reason")
 
 
 def request(model, system, prompt, temperature, max_tokens, timeout, think=False):
@@ -111,8 +225,29 @@ def main():
                     help="output cap (default 4000, or 20000 with --think, since "
                          "reasoning draws from the same budget)")
     ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--local", action="store_true",
+                    help="skip the LAN server and use local Ollama only")
+    ap.add_argument("--set-lan-key", action="store_true",
+                    help="store the LAN API key (prompted, not echoed) and check it")
     ap.add_argument("prompt", nargs="*", help="prompt text (reads stdin if omitted)")
     args = ap.parse_args()
+    if args.set_lan_key:
+        set_lan_key()
+        return
+
+    # LAN first only when -m was left at the default (or is "lan").
+    lan_only = args.model == "lan"
+    explicit_model = any(a in ("-m", "--model") or a.startswith("--model=")
+                         for a in sys.argv[1:])
+    conf = read_lan_config()
+    lan_ready = bool(conf.get("LLM_LAN_URL") and conf.get("LLM_LAN_KEY"))
+    use_lan = lan_only or (lan_ready and not args.local and not explicit_model
+                           and not os.environ.get("LLM_DEFAULT"))
+    if lan_only:
+        if not lan_ready:
+            fail(2, "LAN server not configured: set LLM_LAN_URL in {} and run "
+                    "llm --set-lan-key".format(LAN_CONFIG))
+        args.model = "flint"   # local settings below are unused; LAN has its own
 
     model = ALIASES.get(args.model, args.model)
     if not args.think and not args.no_think \
@@ -133,6 +268,32 @@ def main():
     prompt = " ".join(args.prompt) if args.prompt else sys.stdin.read()
     if not prompt.strip():
         ap.error("empty prompt")
+
+    if use_lan:
+        lan_think = not args.no_think and conf.get("LLM_LAN_THINK", "1") != "0"
+        lan_text, why, code = None, None, 4
+        try:
+            lan_name = lan_model(conf)
+            lan_text, lan_stop = request_lan(
+                conf, lan_name, THINKING_SYSTEM if lan_think and args.system in
+                (DEFAULT_SYSTEM, THINKING_SYSTEM) else args.system, prompt,
+                args.temperature, args.max_tokens,
+                int(conf.get("LLM_LAN_TIMEOUT", 600)), lan_think)
+            lan_text = re.sub(r"<think>.*?</think>", "", lan_text, flags=re.S).strip()
+            if not lan_text:
+                why = "empty answer (stop reason: {})".format(lan_stop or "unknown")
+        except Exception as e:
+            why = lan_error(e)
+            # Same meaning as the local exit codes: 2 unreachable, 3 failed.
+            code = 2 if (isinstance(e, (urllib.error.URLError, ConnectionError))
+                         and not isinstance(e, urllib.error.HTTPError)) else 3
+        if not why:
+            sys.stdout.write(lan_text + "\n")
+            return
+        if lan_only:
+            fail(code, "LAN server at {} failed: {}".format(conf["LLM_LAN_URL"], why))
+        sys.stderr.write("LAN server unavailable ({}); falling back to local {}\n"
+                         .format(why, model))
 
     try:
         text, stop_reason = request(model, args.system, prompt, args.temperature,
