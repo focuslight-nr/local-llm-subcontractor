@@ -28,6 +28,34 @@ for _name in os.environ.get("BENCH_OLLAMA_MODELS", "qwen3.6:27b").split(","):
         MODELS[_name.replace(":", "-").replace("/", "-")] = {
             "url": _ollama_base + "/api/chat", "model": _name}
 
+# BENCH_LAN=1 adds the LAN server bin/llm uses first (OpenAI-compatible, API key).
+# URL, key and model come from the environment or ~/.config/llm-subcontractor/lan.env.
+if os.environ.get("BENCH_LAN") == "1":
+    _lan = {}
+    _conf_path = os.path.expanduser(os.environ.get(
+        "LLM_LAN_CONFIG", "~/.config/llm-subcontractor/lan.env"))
+    if os.path.exists(_conf_path):
+        for _line in open(_conf_path):
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _v = _line.split("=", 1)
+                _lan[_k.strip()] = _v.strip().strip('"').strip("'")
+    for _k in ("LLM_LAN_URL", "LLM_LAN_KEY", "LLM_LAN_MODEL"):
+        if os.environ.get(_k):
+            _lan[_k] = os.environ[_k]
+    _base = _lan["LLM_LAN_URL"].rstrip("/")
+    _model = _lan.get("LLM_LAN_MODEL")
+    if not _model:
+        import json as _json, urllib.request as _ur
+        _r = _ur.Request(_base + "/v1/models",
+                         headers={"Authorization": "Bearer " + _lan["LLM_LAN_KEY"]})
+        _model = _json.load(_ur.urlopen(_r, timeout=10))["data"][0]["id"]
+    MODELS["lan-" + _model.replace(":", "-").replace("/", "-")] = {
+        "url": _base + "/v1/chat/completions", "model": _model,
+        "openai": True, "key": _lan["LLM_LAN_KEY"]}
+    if not os.environ.get("BENCH_OLLAMA_MODELS"):
+        MODELS.pop("qwen3.6-27b", None)   # LAN only unless Ollama models were named
+
 TARGET_SRC = (BENCH / "target.py").read_text()
 LOG_SRC = (BENCH / "app.log").read_text()
 
@@ -169,6 +197,8 @@ def chat(cfg: dict, prompt: str, max_tokens: int = None) -> dict:
         {"role": "system", "content": THINKING_SYSTEM if THINK else DIRECT_SYSTEM},
         {"role": "user", "content": prompt},
     ]
+    if cfg.get("openai"):
+        return chat_openai(cfg, messages, max_tokens)
     payload = {"model": cfg["model"], "messages": messages, "stream": False, "think": THINK_LEVEL or THINK,
                "options": {"temperature": TEMPERATURE, "num_predict": max_tokens, "num_ctx": NUM_CTX}}
     req = urllib.request.Request(cfg["url"], data=json.dumps(payload).encode(),
@@ -185,6 +215,32 @@ def chat(cfg: dict, prompt: str, max_tokens: int = None) -> dict:
     return {"text": text, "seconds": round(dt, 1), "completion_tokens": ntok,
             "think_chars": think_chars,
             "tps": round(ntok / dt, 1) if dt else None}
+
+
+def chat_openai(cfg: dict, messages: list, max_tokens: int) -> dict:
+    """OpenAI-compatible server (llama-server, vLLM). Reasoning comes back in
+    reasoning_content when the server splits it out, else inline <think> tags."""
+    payload = {"model": cfg["model"], "messages": messages, "stream": False,
+               "temperature": TEMPERATURE, "max_tokens": max_tokens,
+               "chat_template_kwargs": {"enable_thinking": bool(THINK)}}
+    if THINK_LEVEL:
+        payload["reasoning_effort"] = THINK_LEVEL
+    req = urllib.request.Request(cfg["url"], data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": "Bearer " + cfg["key"]})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        resp = json.load(r)
+    dt = time.time() - t0
+    msg = resp["choices"][0]["message"]
+    text = msg.get("content") or ""
+    think = msg.get("reasoning_content") or msg.get("reasoning") or ""
+    inline = re.findall(r"<think>(.*?)</think>", text, flags=re.S)
+    ntok = (resp.get("usage") or {}).get("completion_tokens", 0)
+    tps = (resp.get("timings") or {}).get("predicted_per_second")
+    return {"text": text, "seconds": round(dt, 1), "completion_tokens": ntok,
+            "think_chars": len(think) + sum(len(x) for x in inline),
+            "tps": round(tps, 1) if tps else (round(ntok / dt, 1) if dt else None)}
 
 
 def strip_think(text: str) -> str:

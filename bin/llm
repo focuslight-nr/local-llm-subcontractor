@@ -33,6 +33,7 @@ from ~/.config/llm-subcontractor/lan.env (KEY=VALUE lines, mode 600):
   LLM_LAN_MODEL    model id (default: the first one /v1/models lists)
   LLM_LAN_TIMEOUT  seconds before giving up on the LAN answer (default 600)
   LLM_LAN_THINK    1/0: reasoning on the LAN model (default 1; --no-think wins)
+  LLM_LAN_TEMPERATURE  sampling temperature on the LAN model (default 0.6; -t wins)
 
 Local models are served by Ollama (LLM_OLLAMA_URL, default http://localhost:11434;
 LLM_QWEN_URL is still honoured). Aliases (override the model with env vars):
@@ -91,7 +92,7 @@ def read_lan_config():
     except FileNotFoundError:
         pass
     for k in ("LLM_LAN_URL", "LLM_LAN_KEY", "LLM_LAN_MODEL", "LLM_LAN_TIMEOUT",
-              "LLM_LAN_THINK"):
+              "LLM_LAN_THINK", "LLM_LAN_TEMPERATURE"):
         if os.environ.get(k):
             conf[k] = os.environ[k]
     return conf
@@ -254,6 +255,7 @@ def main():
             and model.startswith(THINKING_REQUIRED):
         args.think = True
 
+    user_temperature = args.temperature   # None unless -t was given
     # Thinking needs its own defaults; explicit flags still win.
     if args.system is None:
         args.system = THINKING_SYSTEM if args.think else DEFAULT_SYSTEM
@@ -277,7 +279,11 @@ def main():
             lan_text, lan_stop = request_lan(
                 conf, lan_name, THINKING_SYSTEM if lan_think and args.system in
                 (DEFAULT_SYSTEM, THINKING_SYSTEM) else args.system, prompt,
-                args.temperature, args.max_tokens,
+                # Measured 2026-12-16 (qwen4, thinking): temp 0.6 scored 6/6 three
+                # times in 61-81s; temp 1.0 scored 3-5/6. Direct answers took
+                # 13s but scored 4-6/6, so thinking stays on.
+                user_temperature if user_temperature is not None
+                else float(conf.get("LLM_LAN_TEMPERATURE", 0.6)), args.max_tokens,
                 int(conf.get("LLM_LAN_TIMEOUT", 600)), lan_think)
             lan_text = re.sub(r"<think>.*?</think>", "", lan_text, flags=re.S).strip()
             if not lan_text:
