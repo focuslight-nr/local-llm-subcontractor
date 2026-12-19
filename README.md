@@ -366,7 +366,7 @@ measured: 2026-12-19(Ollama 0.40.22)
 subjects: muse-glimmer:30b-nvfp4-dflash, muse-glimmer:30b-nvfp4
 verdict: 不採用を維持(最良は dflash・思考 medium で 6/6・429秒、flint は 174秒)
 status: current
-installed: muse-glimmer:30b-nvfp4-dflash = true(判断待ち), muse-glimmer:30b-nvfp4 = true(判断待ち)
+installed: muse-glimmer:30b-nvfp4-dflash = false(2026-12-19 削除), muse-glimmer:30b-nvfp4 = false(2026-12-19 削除)
 -->
 
 [8月の評価](#検討して見送ったモデル-meta-muse-glimmer-30b2026-08-11)は Ollama 0.32.9・llama.cpp形式
