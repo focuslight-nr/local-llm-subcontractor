@@ -358,6 +358,40 @@ qwen3.8:27bは25分、qwen3.6:27bは45分かかるので、**5〜9倍速い**。
 `qwen3.8:27b` から **`ornith-1.5:35b` に差し替え**ました。同じ品質域に5倍速く到達するためで、
 **テスト生成には使わない**という但し書き付きです。
 
+### 再々評価: Meta Muse Glimmer 30B — MLX版と dflash でも flint に届かない(2026-12-19)
+
+<!-- meta
+kind: record
+measured: 2026-12-19(Ollama 0.40.22)
+subjects: muse-glimmer:30b-nvfp4-dflash, muse-glimmer:30b-nvfp4
+verdict: 不採用を維持(最良は dflash・思考 medium で 6/6・429秒、flint は 174秒)
+status: current
+installed: muse-glimmer:30b-nvfp4-dflash = true(判断待ち), muse-glimmer:30b-nvfp4 = true(判断待ち)
+-->
+
+[8月の評価](#検討して見送ったモデル-meta-muse-glimmer-30b2026-08-11)は Ollama 0.32.9・llama.cpp形式
+(10〜13 tok/s)でした。その後ライブラリに MLX版の `30b-nvfp4`(17GB)と、先読みの小さなモデルで
+生成を速める `30b-nvfp4-dflash`(19GB、`draft_num_predict 15`)が載ったので、両方を測り直しました。
+32.3B、思考は `none`〜`max` の段階制で既定は `high`、Meta推奨は temp 1.0。
+
+| ビルド | 思考 high(既定) | 思考 medium | 速度 |
+|---|---|---|---|
+| **30b-nvfp4-dflash** | 5/6・804秒(ミューテーションでコードを出さず) | **6/6・429秒** | 19〜28 tok/s |
+| 30b-nvfp4 | 6/6・1,327秒 | 6/6・568秒 | 12〜15 tok/s |
+| (参考)flint・思考・temp 1.0 | 6/6・174秒 | — | 48〜98 tok/s |
+
+わかったこと:
+
+1. **品質は今も十分です。** 4回中3回が満点で、8月の「品質は互角」は変わりません。
+2. **dflash は約1.6倍効きます**(medium で 568秒 → 429秒、12 → 22 tok/s 前後)。ただ、先読みを入れても
+   密な32Bは1トークンごとに17GBを読むので、M4 Pro の帯域(約270GB/s)では素の版が15 tok/s 前後で頭打ちです
+   ([Bonsai 2.5](#不採用-ternary-bonsai-25-27b--77gbで66ただし4倍遅い2026-11-29)と同じ理由)。
+3. **思考の段階は medium が最良**で、high より速く正確でした。inkling・Bonsai 2.5 に続いて3例目です。
+   **段階制のモデルは既定の段階より medium を先に試す**のがよさそうです。
+4. それでも **flint の約2.5倍**かかります。MoE の flint(1トークン約1.6GB)に、密モデルは速度で勝てません。
+
+**判断**: 不採用を維持。各条件1回の測定です。
+
 ### LANサーバーの qwen4 — 6/6 を約70秒、ローカル flint の約2.5倍速い(2026-12-16)
 
 <!-- meta
@@ -966,7 +1000,7 @@ subjects: qwen3.6:27b, muse-glimmer-30b
 verdict: 不採用を維持(理由は運用制約から所要時間へ変更。品質は互角)
 status: current
 installed: false
-note: 冗長性が変わらない限り再テスト不要
+note: 冗長性が変わらない限り再テスト不要。2026-12-19 にMLX版・dflash版で再々評価(上の節)
 -->
 
 Ollamaの安定版が0.32.9になり、**プレリリース版なしで常用サーバーのまま動く**ようになったため、
